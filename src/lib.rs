@@ -1,4 +1,4 @@
-﻿use std::collections::HashSet;
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use rquickjs::{Ctx, Function, Runtime, Context, Value};
@@ -141,12 +141,31 @@ impl PluginRuntime {
   const hooks = {};
   function on(name, cb) { (hooks[name] = hooks[name] || []).push(cb); }
 
+  function __reportPluginError(e, where) {
+    try {
+      const msg = (e && (e.stack || e.message)) ? String(e.stack || e.message) : String(e);
+      console.error('[xunplugin]', where, msg);
+      return invoke("ui.showError", { text: "Plugin error: " + msg }).catch(() => {});
+    } catch (_) {}
+  }
+
   globalThis.__plugin_fire_hook = function (name, data) {
-    (hooks[name] || []).forEach(cb => { try { cb(data); } catch (e) { console.error(e); } });
+    (hooks[name] || []).forEach(cb => {
+      try {
+        Promise.resolve(cb(data)).catch(e => __reportPluginError(e, "hook:" + String(name)));
+      } catch (e) {
+        __reportPluginError(e, "hook:" + String(name));
+      }
+    });
   };
   globalThis.__plugin_run_command = function (id) {
     const cb = commands.get(id);
-    if (cb) { try { cb(); } catch (e) { console.error(e); } }
+    if (!cb) return;
+    try {
+      Promise.resolve(cb()).catch(e => __reportPluginError(e, "command:" + String(id)));
+    } catch (e) {
+      __reportPluginError(e, "command:" + String(id));
+    }
   };
 
   const editor = {
