@@ -201,6 +201,8 @@ impl PluginRuntime {
     showProgress: (title) => invoke('ui.showProgress', { title: String(title) }),
     showDiff: (opts) => invoke('ui.showDiff', { original: opts && opts.original ? String(opts.original) : '', modified: opts && opts.modified ? String(opts.modified) : '' }),
     withProgress: (opts, task) => invoke('ui.withProgress', { title: opts && opts.title ? String(opts.title) : '' }),
+    addStatusBarItem: (_item) => ({ dispose: () => {} }),
+    registerStatusBarItem: (_item) => ({ dispose: () => {} }),
     createStatusBarItem: () => ({ setText: () => {}, dispose: () => {} }),
     createWebViewPanel: (opts) => ({ html: opts && opts.html ? String(opts.html) : '', setTitle: () => {}, postMessage: () => {}, onMessage: () => ({ dispose: () => {} }), update: () => {}, close: () => {}, dispose: () => {} }),
     createPanel: (opts) => ({ html: opts && opts.html ? String(opts.html) : '', setTitle: () => {}, postMessage: () => {}, onMessage: () => ({ dispose: () => {} }), update: () => {}, close: () => {}, dispose: () => {} }),
