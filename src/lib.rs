@@ -279,10 +279,26 @@ impl PluginRuntime {
     executeCommand: (id) => { const cb = commands.get(id); return cb ? Promise.resolve(cb()) : Promise.resolve(null); },
   };
 
+  const __libCache = {};
+  async function __loadLib(id) {
+    id = String(id || '');
+    if (__libCache[id]) return __libCache[id].exports;
+    const r = await invoke('plugins.requireLib', { id });
+    if (!r || !r.code) throw new Error('Library not found: ' + id);
+    const mod = { exports: {} };
+    __libCache[id] = mod;
+    const fn = new Function('module', 'exports', 'xuncode', 'vscode', r.code);
+    const res = fn(mod, mod.exports, globalThis.xuncode, globalThis.vscode);
+    if (res && typeof res.then === 'function') await res;
+    return mod.exports;
+  }
+
   globalThis.xuncode = {
     editor, ui, storage, http, fs, workspace, terminal, process: processApi, settings,
     commands: commandsApi,
     hooks: { onSave: (cb) => on('onSave', cb), onFileOpen: (cb) => on('onFileOpen', cb), onEditorChange: (cb) => on('onEditorChange', cb), onCursorMove: (cb) => on('onCursorMove', cb), onSettingsChange: (cb) => on('onSettingsChange', cb) },
+    libs: { require: __loadLib },
+    plugins: { require: __loadLib },
   };
   globalThis.vscode = globalThis.xuncode;
 
