@@ -334,8 +334,8 @@ impl PluginRuntime {
   };
 
   const acodeCommands = {
-    add: (name, fn) => { __acodeCommands[name] = fn; },
-    remove: (name) => { delete __acodeCommands[name]; },
+    add: (name, fn) => { __acodeCommands[name] = fn; try { commandsApi.register(name, fn); } catch (_) {} },
+    remove: (name) => { delete __acodeCommands[name]; try { commandsApi.unregister(name); } catch (_) {} },
     execute: async (id, ...args) => {
       if (__acodeCommands[id]) return await __acodeCommands[id](...args);
       return await commandsApi.execute(id, args);
@@ -378,6 +378,26 @@ impl PluginRuntime {
     exec: async (cmd, ...args) => acodeCommands.execute(cmd, ...args),
   };
   globalThis.editorManager = acodeEditorManager;
+
+  globalThis.__xuncode_setActiveFile = function(meta) {
+    meta = meta || {};
+    const name = String(meta.name || '');
+    const path = String(meta.path || meta.uri || '');
+    const language = String(meta.language || '');
+    globalThis.__xc_activeName = name;
+    globalThis.__xc_activePath = path;
+    globalThis.__xc_activeLanguage = language;
+    acodeEditorManager.activeFile = {
+      name: name,
+      filename: name,
+      id: path || name,
+      location: path,
+      uri: path,
+      path: path,
+      language: language,
+      session: {},
+    };
+  };
 
   const moduleObj = { exports: {} };
   globalThis.module = moduleObj;
