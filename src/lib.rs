@@ -80,6 +80,11 @@ impl PluginRuntime {
         let shim = Self::shim_js();
         self.context
             .with(|ctx| {
+                let pid_js = format!(
+                    "globalThis.__xc_pluginId = {};",
+                    serde_json::to_string(&self.plugin_id).unwrap_or_else(|_| "\"plugin\"".to_string())
+                );
+                ctx.eval::<(), _>(pid_js.as_str()).map_err(|e| format_js_error(&ctx, e))?;
                 ctx.eval::<(), _>(shim.as_str()).map_err(|e| format_js_error(&ctx, e))?;
                 ctx.eval::<(), _>(code).map_err(|e| format_js_error(&ctx, e))?;
                 ctx.eval::<(), _>("globalThis.__plugin_activate && globalThis.__plugin_activate();")
@@ -320,20 +325,47 @@ impl PluginRuntime {
     stat: async (path) => ({ exists: await fs.exists(path) }),
     createFile: async (path, data) => fs.writeFile(path, data ?? ''),
     mkdir: async (path) => fs.createDir(path),
+    createDirectory: async (path) => fs.createDir(path),
+    rename: (from, to) => fs.move(from, to),
+    move: (from, to) => fs.move(from, to),
+    copy: (from, to) => fs.copy(from, to),
+    copyFile: (from, to) => fs.copy(from, to),
+    remove: (path) => fs.delete(path),
+    rm: (path) => fs.delete(path),
+    unlink: (path) => fs.deleteFile(path),
+    rmdir: (path) => fs.deleteDir(path),
+    readText: (path) => fs.readFile(path),
+    writeText: (path, data) => fs.writeFile(path, data),
+    isFile: async (path) => { try { await fs.listDir(path); return false; } catch (_) { return fs.exists(path); } },
+    isDirectory: async (path) => { try { await fs.listDir(path); return true; } catch (_) { return false; } },
+  });
+  const acodeFile = (p) => ({
+    readFile: () => acodeFsBase.readFile(p),
+    readText: () => acodeFsBase.readFile(p),
+    writeFile: (data) => acodeFsBase.writeFile(p, data),
+    writeText: (data) => acodeFsBase.writeFile(p, data),
+    appendFile: (data) => acodeFsBase.appendFile(p, data),
+    delete: () => acodeFsBase.deleteFile(p),
+    remove: () => acodeFsBase.deleteFile(p),
+    exists: () => acodeFsBase.exists(p),
+    stat: () => acodeFsBase.stat(p),
+    getMetadata: () => acodeFsBase.stat(p),
+    lsDir: () => acodeFsBase.listDir(p),
+    listDir: () => acodeFsBase.listDir(p),
+    copy: (dest) => acodeFsBase.copy(p, dest),
+    copyTo: (dest) => acodeFsBase.copy(p, dest),
+    move: (dest) => acodeFsBase.move(p, dest),
+    moveTo: (dest) => acodeFsBase.move(p, dest),
+    renameTo: (dest) => acodeFsBase.move(p, dest),
+    isFile: () => acodeFsBase.isFile(p),
+    isDirectory: () => acodeFsBase.isDirectory(p),
+    createFile: (name, data) => acodeFsBase.createFile((p.replace(/[\\/]+$/,'') + '/' + String(name||'')).replace(/\\/g,'/'), data),
+    name: p.split(/[\\/]/).pop() || '',
+    url: p,
   });
   const acodeFs = Object.assign(function(url) {
     const p = String(url || '');
-    return Object.assign({
-      readFile: () => acodeFsBase.readFile(p),
-      writeFile: (data) => acodeFsBase.writeFile(p, data),
-      delete: () => acodeFsBase.deleteFile(p),
-      exists: () => acodeFsBase.exists(p),
-      stat: () => acodeFsBase.stat(p),
-      lsDir: () => acodeFsBase.listDir(p),
-      createFile: (name, data) => acodeFsBase.createFile((p.replace(/[\\/]+$/,'') + '/' + String(name||'')).replace(/\\/g,'/'), data),
-      name: p.split(/[\\/]/).pop() || '',
-      url: p,
-    }, acodeFsBase);
+    return Object.assign(acodeFile(p), acodeFsBase);
   }, acodeFsBase);
 
   const acodeSession = {
@@ -457,7 +489,38 @@ impl PluginRuntime {
           return api;
         },
         fileList: [],
-        actionStack: { push() {}, pop() {}, remove() {} },
+        actionStack: (() => {
+          const stack = [];
+          return {
+            push(action) { if (action) stack.push(action); return action; },
+            pop() { return stack.pop(); },
+            remove(action) { const i = stack.indexOf(action); if (i >= 0) stack.splice(i, 1); },
+            get(id) { return stack.find(a => a && (a.id === id || a.name === id)) || null; },
+            has(id) { return !!this.get(id); },
+            clear() { stack.length = 0; },
+            list() { return stack.slice(); },
+          };
+        })(),
+        pushNotification: (n) => ui.showMessage(String((n && (n.message || n.title)) || n || '')),
+        notification: {
+          push: (n) => ui.showMessage(String((n && (n.message || n.title)) || n || '')),
+          clear() {},
+          get() { return []; },
+        },
+        EditorFile: function(path, opts) {
+          this.path = String(path || '');
+          this.uri = this.path;
+          this.name = this.path.split(/[\\/]/).pop() || '';
+          this.filename = this.name;
+          this.id = this.path;
+          this.location = this.path;
+          this.session = {};
+          this.options = opts || {};
+          this.write = async () => {};
+          this.save = async () => {};
+          this.readFile = async () => '';
+          this.remove = async () => {};
+        },
         url: { open: (u) => {} },
         Url: { basename:(p)=>String(p||'').split(/[\\/]/).pop()||'', dirname:(p)=>String(p||'').replace(/[\\/][^\\/]*$/,'') },
         openFolder: { add() {}, remove() {} },
@@ -511,6 +574,56 @@ impl PluginRuntime {
   const moduleObj = { exports: {} };
   globalThis.module = moduleObj;
   globalThis.exports = moduleObj.exports;
+  const __acodeCacheKey = '__xc_acode_cache_' + String(globalThis.__xc_pluginId || 'plugin');
+  const __acodeCacheMem = {};
+  const __acodeCacheObj = {
+    uri: 'cache://' + String(globalThis.__xc_pluginId || 'plugin'),
+    readText: async () => {
+      try {
+        if (typeof localStorage !== 'undefined') return localStorage.getItem(__acodeCacheKey) || '';
+      } catch (_) {}
+      return __acodeCacheMem[__acodeCacheKey] || '';
+    },
+    writeText: async (t) => {
+      try {
+        if (typeof localStorage !== 'undefined') { localStorage.setItem(__acodeCacheKey, String(t ?? '')); return; }
+      } catch (_) {}
+      __acodeCacheMem[__acodeCacheKey] = String(t ?? '');
+    },
+    exists: async () => {
+      try {
+        if (typeof localStorage !== 'undefined') return localStorage.getItem(__acodeCacheKey) !== null;
+      } catch (_) {}
+      return Object.prototype.hasOwnProperty.call(__acodeCacheMem, __acodeCacheKey);
+    },
+    delete: async () => {
+      try { if (typeof localStorage !== 'undefined') localStorage.removeItem(__acodeCacheKey); } catch (_) {}
+      delete __acodeCacheMem[__acodeCacheKey];
+    },
+    remove: async () => {
+      try { if (typeof localStorage !== 'undefined') localStorage.removeItem(__acodeCacheKey); } catch (_) {}
+      delete __acodeCacheMem[__acodeCacheKey];
+    },
+    readJSON: async () => {
+      const raw = await __acodeCacheObj.readText();
+      try { return raw ? JSON.parse(raw) : {}; } catch (_) { return {}; }
+    },
+    writeJSON: async (obj) => __acodeCacheObj.writeText(JSON.stringify(obj ?? {})),
+  };
+  let __acodePageEl;
+  if (typeof document !== 'undefined' && document.createElement) {
+    __acodePageEl = document.getElementById('acode-page');
+    if (!__acodePageEl) {
+      __acodePageEl = document.createElement('div');
+      __acodePageEl.id = 'acode-page';
+      __acodePageEl.style.cssText = 'display:none;position:fixed;inset:0;z-index:99999;background:#1e1e1e;color:#d4d4d4;overflow:auto;';
+      document.body && document.body.appendChild(__acodePageEl);
+    }
+    globalThis.__acode_showPage = function () { __acodePageEl.style.display = 'block'; };
+    globalThis.__acode_hidePage = function () { __acodePageEl.style.display = 'none'; };
+  } else {
+    __acodePageEl = { id: 'acode-page', innerHTML: '', children: [], style: {}, append() {}, appendChild() {}, remove() {} };
+  }
   globalThis.__plugin_activate = function () {
     try {
       const ex = globalThis.module.exports || globalThis.exports || {};
@@ -519,10 +632,11 @@ impl PluginRuntime {
         ex.activate(globalThis.xuncode);
       } else {
         const ids = Object.keys(__acodePluginInits || {});
+        const baseUrl = 'plugins/' + String(globalThis.__xc_pluginId || 'plugin') + '/';
         for (const id of ids) {
           try {
             const fn = __acodePluginInits[id];
-            if (typeof fn === 'function') fn('', null, { cacheFileUrl: '', cacheFile: null });
+            if (typeof fn === 'function') fn(baseUrl, __acodePageEl, { cacheFileUrl: __acodeCacheObj.uri, cacheFile: __acodeCacheObj });
           } catch (e) { globalThis.__xuncode_error(String(e && e.stack || e)); }
         }
       }
