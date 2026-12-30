@@ -302,13 +302,47 @@ impl PluginRuntime {
   };
   globalThis.vscode = globalThis.xuncode;
 
+  // Acode compatibility layer (minimal)
+  const __acodeModules = {};
+  const __acodePluginInits = {};
+  const __acodePluginUnmounts = {};
+  globalThis.acode = {
+    define(name, obj) { __acodeModules[name] = obj; return obj; },
+    require(name) {
+      if (__acodeModules[name]) return __acodeModules[name];
+      const map = {
+        fs, settings,
+        toast: (msg) => ui.showMessage(String(msg ?? '')),
+        alert: (title, msg) => ui.showMessage(String(msg ?? title ?? '')),
+        confirm: async (title, msg) => !!(await ui.showQuickPick(['OK','Cancel'], String(msg ?? title ?? 'Confirm')) === 'OK'),
+        loader: { create(){ return { show(){}, hide(){}, destroy(){} }; }, show(){}, hide(){} },
+        editorManager: { editor: { getValue: () => editor.getText(), setValue: (v) => editor.setText(String(v ?? '')), session: {} }, activeFile: { name: '' } },
+        commands: { execute: (id, ...args) => commandsApi.execute(id, args), add: () => {}, remove: () => {} },
+      };
+      return map[name] || null;
+    },
+    setPluginInit(id, initFn) { __acodePluginInits[id] = initFn; },
+    setPluginUnmount(id, unmountFn) { __acodePluginUnmounts[id] = unmountFn; },
+    exec: async (cmd, ...args) => commandsApi.execute(cmd, args),
+  };
+
   const moduleObj = { exports: {} };
   globalThis.module = moduleObj;
   globalThis.exports = moduleObj.exports;
   globalThis.__plugin_activate = function () {
     try {
       const ex = globalThis.module.exports || globalThis.exports || {};
-      if (typeof ex.activate === 'function') ex.activate(globalThis.xuncode);
+      if (typeof ex.activate === 'function') {
+        ex.activate(globalThis.xuncode);
+      } else {
+        const ids = Object.keys(__acodePluginInits || {});
+        for (const id of ids) {
+          try {
+            const fn = __acodePluginInits[id];
+            if (typeof fn === 'function') fn('', null, { cacheFileUrl: '', cacheFile: null });
+          } catch (e) { globalThis.__xuncode_error(String(e && e.stack || e)); }
+        }
+      }
     } catch (e) { console.error('plugin activate failed', e); }
   };
 })();"#.to_string()
