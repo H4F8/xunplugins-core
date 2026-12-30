@@ -303,28 +303,81 @@ impl PluginRuntime {
   globalThis.vscode = globalThis.xuncode;
 
   // Acode compatibility layer (minimal)
+  // Acode compatibility layer (expanded)
   const __acodeModules = {};
   const __acodePluginInits = {};
   const __acodePluginUnmounts = {};
+  const __acodeCommands = {};
+
+  const acodeFs = Object.assign({}, fs, {
+    readFile: (path, encoding) => fs.readFile(path),
+    writeFile: (path, data) => fs.writeFile(path, data),
+    listDir: (path) => fs.listDir(path),
+    readdir: (path) => fs.listDir(path),
+    delete: (path) => fs.deleteFile(path),
+    stat: async (path) => ({ exists: await fs.exists(path) }),
+  });
+
+  const acodeEditorManager = {
+    editor: {
+      getValue: () => editor.getText(),
+      setValue: (v) => editor.setText(String(v ?? '')),
+      insert: (v) => editor.insertText(String(v ?? '')),
+      getSelection: () => editor.getSelection(),
+      session: {},
+      commands: { addCommand() {}, removeCommand() {} },
+    },
+    activeFile: { name: '', filename: '', id: '', location: '', uri: '', session: {} },
+    getFile: async () => ({ name: '' }),
+    addCommand: (cmd) => { if (cmd && cmd.name) __acodeCommands[cmd.name] = cmd.exec; },
+    removeCommand: (name) => { delete __acodeCommands[name]; },
+  };
+
+  const acodeCommands = {
+    add: (name, fn) => { __acodeCommands[name] = fn; },
+    remove: (name) => { delete __acodeCommands[name]; },
+    execute: async (id, ...args) => {
+      if (__acodeCommands[id]) return await __acodeCommands[id](...args);
+      return await commandsApi.execute(id, args);
+    },
+  };
+
+  const acodeSettings = {
+    get: (k) => settings.get(k),
+    set: (k, v) => settings.set(k, v),
+    update: (k, v) => settings.set(k, v),
+    value: {},
+  };
+
   globalThis.acode = {
     define(name, obj) { __acodeModules[name] = obj; return obj; },
     require(name) {
       if (__acodeModules[name]) return __acodeModules[name];
       const map = {
-        fs, settings,
+        fs: acodeFs,
+        fsOperation: acodeFs,
+        settings: acodeSettings,
+        appSettings: acodeSettings,
         toast: (msg) => ui.showMessage(String(msg ?? '')),
         alert: (title, msg) => ui.showMessage(String(msg ?? title ?? '')),
         confirm: async (title, msg) => !!(await ui.showQuickPick(['OK','Cancel'], String(msg ?? title ?? 'Confirm')) === 'OK'),
+        prompt: (title, opts) => ui.showInputBox(String(title ?? ''), opts?.placeholder || opts || '', opts?.defaultValue || opts?.value || ''),
+        select: (title, items) => ui.showQuickPick((items || []).map((i) => typeof i === 'string' ? i : (i?.value ?? i?.text ?? i?.name ?? String(i))), String(title ?? '')),
         loader: { create(){ return { show(){}, hide(){}, destroy(){} }; }, show(){}, hide(){} },
-        editorManager: { editor: { getValue: () => editor.getText(), setValue: (v) => editor.setText(String(v ?? '')), session: {} }, activeFile: { name: '' } },
-        commands: { execute: (id, ...args) => commandsApi.execute(id, args), add: () => {}, remove: () => {} },
+        editorManager: acodeEditorManager,
+        commands: acodeCommands,
+        contextMenu: { add() { return () => {}; }, remove() {} },
+        sideButton: function(){ return { show(){}, hide(){}, remove(){} }; },
+        fileList: [],
+        actionStack: { push() {}, pop() {}, remove() {} },
       };
       return map[name] || null;
     },
     setPluginInit(id, initFn) { __acodePluginInits[id] = initFn; },
     setPluginUnmount(id, unmountFn) { __acodePluginUnmounts[id] = unmountFn; },
-    exec: async (cmd, ...args) => commandsApi.execute(cmd, args),
+    exec: async (cmd, ...args) => acodeCommands.execute(cmd, ...args),
   };
+  globalThis.editorManager = acodeEditorManager;
 
   const moduleObj = { exports: {} };
   globalThis.module = moduleObj;
