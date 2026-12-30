@@ -370,6 +370,12 @@ impl PluginRuntime {
         sideButton: function(){ return { show(){}, hide(){}, remove(){} }; },
         fileList: [],
         actionStack: { push() {}, pop() {}, remove() {} },
+        url: { open: (u) => {} },
+        Url: { basename:(p)=>String(p||'').split(/[\\/]/).pop()||'', dirname:(p)=>String(p||'').replace(/[\\/][^\\/]*$/,'') },
+        openFolder: { add() {}, remove() {} },
+        themes: { add() {}, update() {}, get() { return {}; }, list: [] },
+        fonts: { add() {}, get() { return []; } },
+        helpers: { uuid(){ return 'id-'+Math.random().toString(16).slice(2); } },
       };
       return map[name] || null;
     },
