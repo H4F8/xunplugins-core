@@ -346,9 +346,11 @@ impl PluginRuntime {
       commands: { addCommand() {}, removeCommand() {} },
     },
     activeFile: { name: '', filename: '', id: '', location: '', uri: '', session: {} },
-    getFile: async () => ({ name: '' }),
+    files: [],
+    getFile: async () => ({ ...(acodeEditorManager.activeFile || {}), name: (acodeEditorManager.activeFile && acodeEditorManager.activeFile.name) || '' }),
     addCommand: (cmd) => { if (cmd && cmd.name) __acodeCommands[cmd.name] = cmd.exec; },
     removeCommand: (name) => { delete __acodeCommands[name]; },
+    on() {}, off() {}, emit() {},
   };
 
   const acodeCommands = {
