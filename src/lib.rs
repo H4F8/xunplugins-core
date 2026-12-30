@@ -385,6 +385,7 @@ impl PluginRuntime {
   globalThis.__plugin_activate = function () {
     try {
       const ex = globalThis.module.exports || globalThis.exports || {};
+      globalThis.__plugin_exports = ex;
       if (typeof ex.activate === 'function') {
         ex.activate(globalThis.xuncode);
       } else {
@@ -397,6 +398,19 @@ impl PluginRuntime {
         }
       }
     } catch (e) { console.error('plugin activate failed', e); }
+  };
+
+  globalThis.__plugin_deactivate = function () {
+    try {
+      const ex = globalThis.__plugin_exports || globalThis.module.exports || globalThis.exports || {};
+      if (typeof ex.deactivate === 'function') ex.deactivate();
+    } catch (e) { console.error('plugin deactivate failed', e); }
+    try {
+      const ids = Object.keys(__acodePluginUnmounts || {});
+      for (const id of ids) {
+        try { typeof __acodePluginUnmounts[id] === 'function' && __acodePluginUnmounts[id](); } catch (_) {}
+      }
+    } catch (_) {}
   };
 })();"#.to_string()
     }
