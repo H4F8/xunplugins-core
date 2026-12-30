@@ -368,6 +368,8 @@ impl PluginRuntime {
   };
 
   globalThis.acode = {
+    addIcon() {},
+    setLoadingMessage() {},
     define(name, obj) { __acodeModules[name] = obj; return obj; },
     require(name) {
       if (__acodeModules[name]) return __acodeModules[name];
@@ -416,6 +418,7 @@ impl PluginRuntime {
     exec: async (cmd, ...args) => acodeCommands.execute(cmd, ...args),
   };
   globalThis.editorManager = acodeEditorManager;
+  globalThis.Acode = globalThis.acode;
 
   globalThis.__xuncode_setActiveFile = function(meta) {
     meta = meta || {};
